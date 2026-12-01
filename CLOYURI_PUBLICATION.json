@@ -1,0 +1,29 @@
+{
+  "path": "frameworks/av",
+  "repository": "cloyuri_android_frameworks_av",
+  "source_revision": "6deaffcc0b3e2b9a92942153bc7230f710e39df1",
+  "history": "current source snapshot; upstream ancestry is not included",
+  "excluded_files": [],
+  "verified_upstream_test_keys": [
+    {
+      "path": "apex/com.android.media.pk8",
+      "blob": "6df741e917e2d26397402d812bd9fe64bcdc8b1f",
+      "verification": "identical object in original platform upstream repository"
+    },
+    {
+      "path": "apex/com.android.media.swcodec.pem",
+      "blob": "e379cd3a8766462d1b66faefb6507b883f7b3b5a",
+      "verification": "identical object in original platform upstream repository"
+    },
+    {
+      "path": "apex/com.android.media.swcodec.pk8",
+      "blob": "05a4216fef4d286d4bc3e7197be4a8c28c4a3640",
+      "verification": "identical object in original platform upstream repository"
+    },
+    {
+      "path": "apex/com.android.media.pem",
+      "blob": "8daa50e8124183f5ad7545c04cf121f38f4de97a",
+      "verification": "identical object in original platform upstream repository"
+    }
+  ]
+}
