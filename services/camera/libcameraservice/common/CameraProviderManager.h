@@ -674,6 +674,9 @@ private:
                 return INVALID_OPERATION;
             }
 
+            // Includes validated OEM scene metadata returned through the physical API.
+            virtual bool hasHiddenCameraMetadata(const std::string&) const { return false; }
+
             virtual status_t isSessionConfigurationSupported(
                     const SessionConfiguration &/*configuration*/,
                     bool /*overrideForPerfClass*/,
@@ -752,6 +755,9 @@ private:
                     const CameraCompatibilityInfo& compatInfo) override;
             virtual status_t getPhysicalCameraCharacteristics(const std::string& physicalCameraId,
                     CameraMetadata *characteristics) const override;
+            bool hasHiddenCameraMetadata(const std::string& id) const override {
+                return mPhysicalCameraCharacteristics.count(id) != 0;
+            }
             virtual status_t filterSmallJpegSizes() override;
             virtual void notifyDeviceStateChange(
                         int64_t newState) override;

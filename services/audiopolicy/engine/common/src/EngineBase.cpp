@@ -17,6 +17,7 @@
 #define LOG_TAG "APM::AudioPolicyEngine/Base"
 //#define LOG_NDEBUG 0
 
+#include <algorithm>
 #include <functional>
 #include <string>
 #include <sys/stat.h>
@@ -160,6 +161,49 @@ engineConfig::ParsingResult EngineBase::loadAudioPolicyEngineConfig(
         // It is allowed for the HAL to return an empty list of strategies.
         if (result.parsedConfig->productStrategies.empty()) {
             result.parsedConfig->productStrategies = gDefaultEngineConfig.productStrategies;
+        }
+    }
+    // A product may supply calibrated volume groups independently of the
+    // vendor AIDL routing and product strategies. Products without this file
+    // retain the HAL configuration unchanged.
+    constexpr char volumePath[] = "/product/etc/audio_policy_engine_volumes.xml";
+    struct stat volumeStat;
+    if (stat(volumePath, &volumeStat) == 0 && S_ISREG(volumeStat.st_mode)) {
+        auto volumes = engineConfig::parse(volumePath, false /*isConfigurable*/);
+        if (volumes.parsedConfig != nullptr && volumes.nbSkippedElement == 0) {
+            for (const auto& replacement : volumes.parsedConfig->volumeGroups) {
+                auto target = std::find_if(result.parsedConfig->volumeGroups.begin(),
+                        result.parsedConfig->volumeGroups.end(),
+                        [&](const auto& group) { return group.name == replacement.name; });
+                if (target == result.parsedConfig->volumeGroups.end()
+                        && !replacement.volumeCurves.empty()) {
+                    const auto& strategies = result.parsedConfig->productStrategies;
+                    const bool referenced = std::any_of(strategies.begin(), strategies.end(),
+                            [&](const auto& strategy) {
+                        return std::any_of(strategy.attributesGroups.begin(),
+                                strategy.attributesGroups.end(), [&](const auto& attributes) {
+                            return attributes.volumeGroup == replacement.name;
+                        });
+                    });
+                    if (referenced) {
+                        result.parsedConfig->volumeGroups.push_back(replacement);
+                        ALOGI("Added product volume group %s (%zu curves)",
+                                replacement.name.c_str(), replacement.volumeCurves.size());
+                        continue;
+                    }
+                }
+                if (target == result.parsedConfig->volumeGroups.end()
+                        || replacement.volumeCurves.empty()) {
+                    ALOGW("Ignoring unmatched or empty product volume group %s",
+                            replacement.name.c_str());
+                    continue;
+                }
+                *target = replacement;
+                ALOGI("Loaded product volume group %s (%zu curves)",
+                        target->name.c_str(), target->volumeCurves.size());
+            }
+        } else {
+            ALOGE("Invalid product volume configuration %s; retaining HAL volumes", volumePath);
         }
     }
     return processParsingResult(std::move(result));

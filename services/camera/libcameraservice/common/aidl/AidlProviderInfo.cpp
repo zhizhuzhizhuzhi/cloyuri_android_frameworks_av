@@ -735,9 +735,42 @@ AidlProviderInfo::AidlDeviceInfo3::AidlDeviceInfo3(
 
     queryPhysicalCameraIds();
 
-    // Get physical camera characteristics if applicable
-    if (mIsLogicalCamera) {
-        for (auto& id : mPhysicalIds) {
+    // HONOR scene cameras have real metadata behind the HAL physical-info API,
+    // but public camera 0 does not advertise LOGICAL_MULTI_CAMERA. Read only the
+    // IDs named by its own fixed-width OEM mapping; leave public IDs/capabilities
+    // unchanged and let the HAL validate every additional ID.
+    std::vector<std::string> metadataIds = mIsLogicalCamera
+            ? mPhysicalIds : std::vector<std::string>{};
+    std::set<std::string> honorSceneIds;
+    if (property_get_bool("ro.cloyuri.compat.camera", false) && mId == "0"
+            && parentProvider->mVendorTagDescriptor != nullptr) {
+        uint32_t mappingTag;
+        if (CameraMetadata::getTagFromName(
+                "com.hihonor.device.capabilities.cameraIdCustomInfo",
+                parentProvider->mVendorTagDescriptor.get(), &mappingTag) == OK) {
+            auto mapping = mCameraCharacteristics.find(mappingTag);
+            if (mapping.type == TYPE_INT32 && mapping.count != 0
+                    && mapping.count % 10 == 0 && mapping.count <= 10240) {
+                for (size_t i = 9; i < mapping.count; i += 10) {
+                    int32_t mapped = mapping.data.i32[i];
+                    if (mapped < 0 || mapped > 255) continue;
+                    std::string sceneId = std::to_string(mapped);
+                    if (std::find(mPublicCameraIds.begin(), mPublicCameraIds.end(), sceneId)
+                            != mPublicCameraIds.end()) continue;
+                    if (std::find(metadataIds.begin(), metadataIds.end(), sceneId)
+                            == metadataIds.end()) {
+                        metadataIds.push_back(sceneId);
+                        honorSceneIds.insert(sceneId);
+                    }
+                }
+            }
+        }
+    }
+
+    // Get physical and OEM scene characteristics only from their real HAL.
+    if (!metadataIds.empty()) {
+        for (size_t metadataIndex = 0; metadataIndex < metadataIds.size(); ++metadataIndex) {
+            const std::string id = metadataIds[metadataIndex];
             if (std::find(mPublicCameraIds.begin(), mPublicCameraIds.end(), id) !=
                     mPublicCameraIds.end()) {
                 continue;
@@ -749,6 +782,7 @@ AidlProviderInfo::AidlDeviceInfo3::AidlDeviceInfo3(
                 ALOGE("%s: Transaction error getting physical camera %s characteristics for "
                         "logical id %s: %s", __FUNCTION__, id.c_str(), mId.c_str(),
                         status.getMessage());
+                if (honorSceneIds.count(id) != 0) continue;
                 return;
             }
             std::vector<uint8_t> &pMetadata = pChars.metadata;
@@ -769,6 +803,31 @@ AidlProviderInfo::AidlDeviceInfo3::AidlDeviceInfo3(
                       get_camera_metadata_data_count(pBuffer) + CHARACTERISTICS_EXTRA_DATA_SIZE
                 };
                 mPhysicalCameraCharacteristics[id].append(pBuffer);
+                if (honorSceneIds.count(id) != 0) {
+                    ALOGI("HNAAP cached real scene camera %s metadata through parent %s",
+                            id.c_str(), mId.c_str());
+                    // A scene camera can itself describe hidden physical lenses.
+                    // Framework characteristic preparation queries those recursively.
+                    auto children = mPhysicalCameraCharacteristics[id].find(
+                            ANDROID_LOGICAL_MULTI_CAMERA_PHYSICAL_IDS);
+                    if (children.type == TYPE_BYTE && children.count <= 1024) {
+                        size_t start = 0;
+                        for (size_t i = 0; i < children.count; ++i) {
+                            if (children.data.u8[i] != 0) continue;
+                            std::string child(reinterpret_cast<const char*>(
+                                    children.data.u8 + start), i - start);
+                            start = i + 1;
+                            if (child.empty() || metadataIds.size() >= 128) continue;
+                            if (std::find(mPublicCameraIds.begin(), mPublicCameraIds.end(), child)
+                                    != mPublicCameraIds.end()) continue;
+                            if (std::find(metadataIds.begin(), metadataIds.end(), child)
+                                    == metadataIds.end()) {
+                                metadataIds.push_back(child);
+                                honorSceneIds.insert(child);
+                            }
+                        }
+                    }
+                }
             } else {
                 ALOGE("%s: Malformed camera metadata received from HAL", __FUNCTION__);
                 return;
