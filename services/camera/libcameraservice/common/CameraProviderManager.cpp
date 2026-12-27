@@ -2408,8 +2408,7 @@ CameraProviderManager::isHiddenPhysicalCameraInternal(const std::string& cameraI
     for (auto& provider : mProviders) {
         IPCTransport transport = provider->getIPCTransport();
         for (auto& deviceInfo : provider->mDevices) {
-            // Inherit the owning public device's access policy for validated hidden
-            // metadata, including HONOR scene cameras not advertised as public devices.
+            // Validated hidden scene metadata inherits the public camera's access policy.
             if (deviceInfo->hasHiddenCameraMetadata(cameraId)) {
                 return std::make_pair(true, deviceInfo.get());
             }

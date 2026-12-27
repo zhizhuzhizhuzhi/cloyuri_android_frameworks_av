@@ -21,6 +21,7 @@
 
 #include <com_android_internal_camera_flags.h>
 #include <cutils/properties.h>
+#include <android-base/properties.h>
 
 #include <aidlcommonsupport/NativeHandle.h>
 #include <android/binder_manager.h>
@@ -735,23 +736,28 @@ AidlProviderInfo::AidlDeviceInfo3::AidlDeviceInfo3(
 
     queryPhysicalCameraIds();
 
-    // HONOR scene cameras have real metadata behind the HAL physical-info API,
-    // but public camera 0 does not advertise LOGICAL_MULTI_CAMERA. Read only the
+    // Some scene cameras have real metadata behind the HAL physical-info API,
+    // but the parent camera does not advertise LOGICAL_MULTI_CAMERA. Read only the
     // IDs named by its own fixed-width OEM mapping; leave public IDs/capabilities
     // unchanged and let the HAL validate every additional ID.
     std::vector<std::string> metadataIds = mIsLogicalCamera
             ? mPhysicalIds : std::vector<std::string>{};
-    std::set<std::string> honorSceneIds;
-    if (property_get_bool("ro.cloyuri.compat.camera", false) && mId == "0"
+    std::set<std::string> sceneIds;
+    static const auto sceneTag = android::base::GetProperty("ro.cloyuri.camera.scene_tag", "");
+    static const auto parentId = android::base::GetProperty("ro.cloyuri.camera.scene_parent", "");
+    static const int stride = property_get_int32("ro.cloyuri.camera.scene_stride", 0);
+    static const int index = property_get_int32("ro.cloyuri.camera.scene_index", -1);
+    if (!sceneTag.empty() && !parentId.empty() && mId == parentId
+            && stride > 0 && stride <= 128 && index >= 0 && index < stride
             && parentProvider->mVendorTagDescriptor != nullptr) {
         uint32_t mappingTag;
         if (CameraMetadata::getTagFromName(
-                "com.hihonor.device.capabilities.cameraIdCustomInfo",
+                sceneTag.c_str(),
                 parentProvider->mVendorTagDescriptor.get(), &mappingTag) == OK) {
             auto mapping = mCameraCharacteristics.find(mappingTag);
             if (mapping.type == TYPE_INT32 && mapping.count != 0
-                    && mapping.count % 10 == 0 && mapping.count <= 10240) {
-                for (size_t i = 9; i < mapping.count; i += 10) {
+                    && mapping.count % stride == 0 && mapping.count <= 10240) {
+                for (size_t i = index; i < mapping.count; i += stride) {
                     int32_t mapped = mapping.data.i32[i];
                     if (mapped < 0 || mapped > 255) continue;
                     std::string sceneId = std::to_string(mapped);
@@ -760,7 +766,7 @@ AidlProviderInfo::AidlDeviceInfo3::AidlDeviceInfo3(
                     if (std::find(metadataIds.begin(), metadataIds.end(), sceneId)
                             == metadataIds.end()) {
                         metadataIds.push_back(sceneId);
-                        honorSceneIds.insert(sceneId);
+                        sceneIds.insert(sceneId);
                     }
                 }
             }
@@ -782,7 +788,7 @@ AidlProviderInfo::AidlDeviceInfo3::AidlDeviceInfo3(
                 ALOGE("%s: Transaction error getting physical camera %s characteristics for "
                         "logical id %s: %s", __FUNCTION__, id.c_str(), mId.c_str(),
                         status.getMessage());
-                if (honorSceneIds.count(id) != 0) continue;
+                if (sceneIds.count(id) != 0) continue;
                 return;
             }
             std::vector<uint8_t> &pMetadata = pChars.metadata;
@@ -803,8 +809,8 @@ AidlProviderInfo::AidlDeviceInfo3::AidlDeviceInfo3(
                       get_camera_metadata_data_count(pBuffer) + CHARACTERISTICS_EXTRA_DATA_SIZE
                 };
                 mPhysicalCameraCharacteristics[id].append(pBuffer);
-                if (honorSceneIds.count(id) != 0) {
-                    ALOGI("HNAAP cached real scene camera %s metadata through parent %s",
+                if (sceneIds.count(id) != 0) {
+                    ALOGI("Cached scene camera %s metadata through parent %s",
                             id.c_str(), mId.c_str());
                     // A scene camera can itself describe hidden physical lenses.
                     // Framework characteristic preparation queries those recursively.
@@ -823,7 +829,7 @@ AidlProviderInfo::AidlDeviceInfo3::AidlDeviceInfo3(
                             if (std::find(metadataIds.begin(), metadataIds.end(), child)
                                     == metadataIds.end()) {
                                 metadataIds.push_back(child);
-                                honorSceneIds.insert(child);
+                                sceneIds.insert(child);
                             }
                         }
                     }

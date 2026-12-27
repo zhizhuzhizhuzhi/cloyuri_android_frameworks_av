@@ -33,6 +33,7 @@
 #include <camera/camera2/CaptureRequest.h>
 #include <com_android_internal_camera_flags.h>
 #include <cutils/properties.h>
+#include <android-base/properties.h>
 #include <gui/Surface.h>
 #include <utils/Log.h>
 #include <utils/SessionConfigurationUtils.h>
@@ -896,9 +897,10 @@ binder::Status CameraDeviceClient::endConfigureLocked(int operatingMode,
         return res;
     }
 
-    CameraMetadata honorSessionParams = sessionParams.isEmpty()
+    CameraMetadata checkedSessionParams = sessionParams.isEmpty()
             ? CameraMetadata(1) : CameraMetadata(sessionParams);
-    if (property_get_bool("ro.cloyuri.compat.camera", false)) {
+    static const auto clientTag = android::base::GetProperty("ro.cloyuri.camera.client_tag", "");
+    if (!clientTag.empty()) {
         sp<VendorTagDescriptor> descriptor;
         const auto cache = VendorTagDescriptorCache::
                 getGlobalVendorTagCache();
@@ -906,27 +908,27 @@ binder::Status CameraDeviceClient::endConfigureLocked(int operatingMode,
         if (cache != nullptr &&
                 cache->getVendorTagDescriptor(mDevice->getVendorTagId(), &descriptor) == OK &&
                 descriptor != nullptr &&
-                CameraMetadata::getTagFromName("com.hihonor.capture.metadata.packageName",
+                CameraMetadata::getTagFromName(clientTag.c_str(),
                         descriptor.get(), &packageTag) == OK) {
-            // Match stock HwCamera3DeviceEx::UpdatePackageName: UTF-16 bytes,
+            // The configured tag accepts UTF-16 bytes,
             // no terminator. Never trust an application-provided package tag.
             const String16 packageName(getPackageName().c_str());
             camera_metadata_t* metadata = const_cast<camera_metadata_t*>(
-                    honorSessionParams.getAndLock());
+                    checkedSessionParams.getAndLock());
             set_camera_metadata_vendor_id(metadata, mDevice->getVendorTagId());
-            honorSessionParams.unlock(metadata);
-            const status_t identityStatus = honorSessionParams.update(packageTag,
+            checkedSessionParams.unlock(metadata);
+            const status_t identityStatus = checkedSessionParams.update(packageTag,
                     reinterpret_cast<const uint8_t*>(packageName.c_str()),
                     packageName.size() * sizeof(char16_t));
             if (identityStatus != OK) {
-                ALOGE("%s: Cannot forward HNAAP camera client identity: %d",
+                ALOGE("%s: Cannot forward camera client identity: %d",
                         __FUNCTION__, identityStatus);
                 return STATUS_ERROR(CameraService::ERROR_INVALID_OPERATION,
                         "Cannot configure vendor camera client identity");
             }
         }
     }
-    status_t err = mDevice->configureStreams(honorSessionParams, operatingMode);
+    status_t err = mDevice->configureStreams(checkedSessionParams, operatingMode);
     if (err == BAD_VALUE) {
         std::string msg = fmt::sprintf("Camera %s: Unsupported set of inputs/outputs provided",
                 mCameraIdStr.c_str());

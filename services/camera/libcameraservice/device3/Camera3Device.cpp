@@ -551,6 +551,23 @@ ssize_t Camera3Device::getJpegBufferSize(const CameraMetadata &info, uint32_t wi
             (chosenMaxJpegResolution.width * chosenMaxJpegResolution.height);
     ssize_t jpegBufferSize = scaleFactor * (maxJpegBufferSize - minJpegBufferSize) +
             minJpegBufferSize;
+
+    // A HAL can run a full-resolution JPEG aggregator even when the
+    // caller requests a small IMAGE_CAPTURE stream. Match the vendor buffer
+    // floor at both stream creation and HAL configuration, without reducing
+    // a larger allocation or changing the requested picture dimensions.
+    static const auto floorTag = android::base::GetProperty("ro.cloyuri.camera.jpeg_floor_tag", "");
+    if (!useMaxSensorPixelModeThreshold && jpegBufferSize > 0 &&
+            jpegBufferSize < maxJpegBufferSize && vTags != nullptr &&
+            !floorTag.empty() && CameraMetadata::getTagFromName(
+                    floorTag.c_str(), vTags.get(), &tag) == OK) {
+        const auto limits = info.find(tag);
+        if (limits.type == TYPE_INT32 && limits.count >= 2 &&
+                limits.data.i32[0] != 0 && limits.data.i32[1] > 0) {
+            const ssize_t floor = std::min<ssize_t>(maxJpegBufferSize, limits.data.i32[1]);
+            jpegBufferSize = std::max(jpegBufferSize, floor);
+        }
+    }
     return jpegBufferSize;
 }
 
